@@ -12,7 +12,9 @@ import {
   SyncEngine,
   createMockSyncClient,
   OSR_API,
-  sfFetch
+  sfFetch,
+  noteSessionExpired,
+  flushSessionExpiredEvents
 } from '@osr/sync';
 import { Capacitor } from '@capacitor/core';
 import { CapacitorHttp } from '@capacitor/core';
@@ -342,6 +344,7 @@ export async function createLiveSyncEngine(
     return { engine: new SyncEngine(db, createMockSyncClient()), mode: 'mock' };
   }
   const sf = createSfClient(tokens);
+  void flushSessionExpiredEvents(tokens);
   try {
     const hello = await sf.get<{ ok?: boolean }>(OSR_API.hello);
     if (hello?.ok) {
@@ -382,6 +385,7 @@ export function createRestFallbackClient(tokens: TokenSet): SyncHttpClient {
         }
       });
       if (res.status < 200 || res.status >= 300) {
+        if (res.status === 401) noteSessionExpired(`GET ${full} → 401`);
         throw new Error(`SF GET ${full} → ${res.status}`);
       }
       return (typeof res.data === 'string' ? JSON.parse(res.data) : res.data) as T;
@@ -401,6 +405,7 @@ export function createRestFallbackClient(tokens: TokenSet): SyncHttpClient {
         data: body as Record<string, unknown>
       });
       if (res.status < 200 || res.status >= 300) {
+        if (res.status === 401) noteSessionExpired(`POST ${full} → 401`);
         throw new Error(`SF POST ${full} → ${res.status}`);
       }
       return (typeof res.data === 'string' ? JSON.parse(res.data) : res.data) as T;
@@ -1184,7 +1189,10 @@ export function createRestFallbackClient(tokens: TokenSet): SyncHttpClient {
             for (const k of Object.keys(payload)) {
               if (k.startsWith('_')) delete payload[k];
             }
-            if (a.op === 'create' || (a.recordId && String(a.recordId).startsWith('local_'))) {
+            if (a.op === 'delete' && a.recordId && String(a.recordId).startsWith('local_')) {
+              // Never reached SF; nothing to delete remotely.
+              results.push({ clientId: a.clientId, status: 'synced' });
+            } else if (a.op === 'create' || (a.recordId && String(a.recordId).startsWith('local_'))) {
               const created = await sfPost<{ id: string }>(`/sobjects/${a.objectApi}`, payload);
               results.push({ clientId: a.clientId, status: 'synced', serverId: created.id });
             } else if (a.op === 'delete' && a.recordId) {
@@ -1240,6 +1248,9 @@ export function createRestFallbackClient(tokens: TokenSet): SyncHttpClient {
               results.push({ clientId: a.clientId, status: 'synced' });
             }
           } catch (e) {
+            if (e instanceof Error && /→ 401\b/.test(e.message)) {
+              noteSessionExpired(`outbox ${a.op} ${a.objectApi ?? ''} → 401`);
+            }
             results.push({
               clientId: a.clientId,
               status: 'failed',

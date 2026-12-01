@@ -767,6 +767,7 @@ export function renderFidelityPlanner(opts: {
   onSaveVisitDetail?: (visitId: string, status: string, cancellationReason: string) => void;
   onPostponeVisit?: (visitId: string) => void;
   onRemoveVisit?: (visitId: string) => void;
+  onRemoveTimeOff?: (totId: string) => void;
   onViewVisit?: (visitId: string) => void;
   onCreateTimeOff?: (input: {
     startIso: string;
@@ -800,7 +801,7 @@ export function renderFidelityPlanner(opts: {
   const start = opts.weekStart ? parseIso(opts.weekStart) : startOfSunday(new Date());
   const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
   const visits = opts.week?.visits ?? [];
-  const tots = (opts.week?.timeOffBlocks as { startDateTime?: string; endDateTime?: string; name?: string }[]) ?? [];
+  const tots = (opts.week?.timeOffBlocks as { id?: string; startDateTime?: string; endDateTime?: string; name?: string }[]) ?? [];
   const mode = opts.mode ?? 'calendar';
   const todayKey = isoDateLocal(new Date());
   const viewer = opts.viewer ?? {};
@@ -1632,7 +1633,7 @@ export function renderFidelityPlanner(opts: {
                             onSelectAccount: opts.onSelectAccount
                           })
                         )}
-                        ${tots.map((t) => renderTotEvent(t, days))}
+                        ${tots.map((t) => renderTotEvent(t, days, opts.onRemoveTimeOff))}
                       </div>
                     </div>
                   </div>
@@ -2130,8 +2131,9 @@ function renderEventBlock(
 }
 
 function renderTotEvent(
-  t: { startDateTime?: string; endDateTime?: string; name?: string },
-  days: Date[]
+  t: { id?: string; startDateTime?: string; endDateTime?: string; name?: string },
+  days: Date[],
+  onRemove?: (totId: string) => void
 ): TemplateResult | typeof nothing {
   const key = dateKeyOf(t.startDateTime);
   const dayIndex = days.findIndex((d) => isoDateLocal(d) === key);
@@ -2149,6 +2151,19 @@ function renderTotEvent(
       style="top:${top}px;height:${dur * PX_PER_MINUTE}px;left:calc(${leftPct}% + 2px);width:calc(${widthPct}% - 6px);position:absolute"
     >
       <div class="event-title">TOT · ${t.name || 'Time off'}</div>
+      ${t.id && onRemove
+        ? html`<button
+            type="button"
+            class="tot-delete"
+            title="Delete time off"
+            aria-label="Delete time off"
+            style="position:absolute;top:2px;right:4px;border:0;background:transparent;cursor:pointer;font-size:14px;line-height:1"
+            @click=${(e: Event) => {
+              e.stopPropagation();
+              onRemove(String(t.id));
+            }}
+          >×</button>`
+        : nothing}
     </div>
   `;
 }

@@ -3822,6 +3822,7 @@ export class OsrApp extends LitElement {
         planVisit: (accountId) => void this.planVisit(accountId),
         postponeVisit: (visitId) => void this.postponeVisit(visitId),
         removeVisit: (visitId) => void this.removeVisit(visitId),
+        removeTimeOff: (totId) => void this.removeTimeOff(totId),
         setMessageIndex: (i) => {
           this.messageCarouselIndex = i;
         },
@@ -4185,6 +4186,27 @@ export class OsrApp extends LitElement {
     );
     this.pendingCount = (await listPendingOutbox(this.db)).length;
     this.status = 'Visit postponed · queued for sync';
+  }
+
+  private async removeTimeOff(totId: string) {
+    if (!this.db || !totId) return;
+    try {
+      await localDeleteRecord(this.db, 'Time_Off_Request__c', totId);
+      const base = this.apexSnapshot ?? (await loadApexCacheSnapshot(this.db));
+      const keep = (blocks: unknown[] | undefined) =>
+        (blocks ?? []).filter((b) => String((b as { id?: string }).id) !== totId);
+      const week = base.plannerWeek ?? { visits: [], timeOffBlocks: [] };
+      const nextWeek = { ...week, visits: week.visits ?? [], timeOffBlocks: keep(week.timeOffBlocks) };
+      const today = base.todayPlan;
+      const nextToday = today ? { ...today, timeOffBlocks: keep(today.timeOffBlocks) } : today;
+      this.apexSnapshot = { ...base, plannerWeek: nextWeek, todayPlan: nextToday } as ApexCacheSnapshot;
+      await upsertApexPayload(this.db, 'plannerWeek', nextWeek);
+      if (nextToday) await upsertApexPayload(this.db, 'todayPlan', nextToday);
+      this.pendingCount = (await listPendingOutbox(this.db)).length;
+      this.status = 'Time off removed · queued for sync';
+    } catch (e) {
+      this.status = `Could not delete time off: ${e instanceof Error ? e.message : String(e)}`;
+    }
   }
 
   private async removeVisit(visitId: string) {

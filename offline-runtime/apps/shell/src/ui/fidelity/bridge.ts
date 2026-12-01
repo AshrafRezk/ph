@@ -102,6 +102,7 @@ export interface FidelityCtx {
     planVisit?: (accountId: string) => void;
     postponeVisit?: (visitId: string) => void;
     removeVisit?: (visitId: string) => void;
+    removeTimeOff?: (totId: string) => void;
     setMessageIndex?: (i: number) => void;
     setLeaderboardScope?: (s: 'bu' | 'company') => void;
     setMetricsFilter?: (f: string) => void;
@@ -318,6 +319,7 @@ register('c/fieldRepPlanner', (ctx) =>
     onOpenAccount: ctx.actions.openAccount,
     onPostponeVisit: ctx.actions.postponeVisit,
     onRemoveVisit: ctx.actions.removeVisit,
+    onRemoveTimeOff: ctx.actions.removeTimeOff,
     onContextUserChange: ctx.actions.setContextUserId,
     onRescheduleVisit: ctx.actions.rescheduleVisit,
     requestUpdate: ctx.requestUpdate

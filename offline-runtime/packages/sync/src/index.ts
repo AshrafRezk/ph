@@ -207,6 +207,71 @@ export async function loadTokens(db: SqlExecutor): Promise<TokenSet | null> {
   }
 }
 
+
+// ---- Session-expiry log -------------------------------------------------
+// When Salesforce answers 401 the session is dead, so the event cannot be sent
+// now. Queue it on the device and post it after the next successful login.
+const SESSION_EVENTS_KEY = 'osr.sessionExpiredEvents';
+const SESSION_EVENT_MAX = 20;
+const SESSION_EVENT_DEDUPE_MS = 60_000;
+export const SESSION_LOG_PATH = '/services/apexrest/session-log/v1';
+
+export interface SessionExpiredEvent {
+  clientKey: string;
+  happenedAt: string;
+  reason: string;
+}
+
+function readSessionEvents(): SessionExpiredEvent[] {
+  try {
+    const raw = globalThis.localStorage?.getItem(SESSION_EVENTS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as SessionExpiredEvent[]) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeSessionEvents(events: SessionExpiredEvent[]): void {
+  try {
+    globalThis.localStorage?.setItem(SESSION_EVENTS_KEY, JSON.stringify(events));
+  } catch {
+    /* storage unavailable: the event is lost, nothing else breaks */
+  }
+}
+
+/** Remember that Salesforce rejected our session. Safe to call on every 401. */
+export function noteSessionExpired(reason: string): void {
+  const events = readSessionEvents();
+  const now = Date.now();
+  const last = events[events.length - 1];
+  if (last && now - new Date(last.happenedAt).getTime() < SESSION_EVENT_DEDUPE_MS) return;
+  events.push({
+    clientKey: `session_${now}_${Math.random().toString(36).slice(2, 8)}`,
+    happenedAt: new Date(now).toISOString(),
+    reason: reason.slice(0, 500)
+  });
+  writeSessionEvents(events.slice(-SESSION_EVENT_MAX));
+}
+
+/** Post queued events with a fresh token. Keeps them queued on any failure. */
+export async function flushSessionExpiredEvents(tokens: TokenSet): Promise<void> {
+  const events = readSessionEvents();
+  if (!events.length || !tokens.accessToken || tokens.accessToken === 'pending') return;
+  try {
+    const res = await sfFetch(`${tokens.instanceUrl.replace(/\/$/, '')}${SESSION_LOG_PATH}`, {
+      method: 'POST',
+      accessToken: tokens.accessToken,
+      body: { events }
+    });
+    if (!res.ok) return;
+    const sent = new Set(events.map((e) => e.clientKey));
+    writeSessionEvents(readSessionEvents().filter((e) => !sent.has(e.clientKey)));
+  } catch {
+    /* offline or class not deployed yet: retry on next login */
+  }
+}
+
 export function createSfClient(tokens: TokenSet, apiVersion = '61.0'): SyncHttpClient {
   const base = tokens.instanceUrl.replace(/\/$/, '');
   async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -230,6 +295,7 @@ export function createSfClient(tokens: TokenSet, apiVersion = '61.0'): SyncHttpC
       clearTimeout(timer);
     }
     if (!res.ok) {
+      if (res.status === 401) noteSessionExpired(`${method} ${path} → 401`);
       throw new Error(`SF ${method} ${path} → ${res.status}: ${await res.text()}`);
     }
     if (res.status === 204) return undefined as T;
