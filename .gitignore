@@ -73,3 +73,6 @@ BRD/**/Training videos/
 # Zeta PWA build output
 offline/dist/
 offline/node_modules/
+
+# Separate El Mohandes project (own git repo)
+emp/
