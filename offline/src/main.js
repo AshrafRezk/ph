@@ -33,6 +33,7 @@ import {
     readLastOnlineAt
 } from './apex/restHelper';
 import { setupToastListener, showToast } from './toastManager';
+import { initBackNav, pushBackLayer } from './backNav';
 import {
     startSyncService,
     registerOfflineListener,
@@ -88,6 +89,30 @@ const HOME_TAB_KEY = 'Field_Rep_Home_App';
 const VISIT_CALL_TAB_KEY = 'Visit_Call';
 const ACTIVE_VISIT_KEY = 'zeta.pwa.activeVisitId';
 let currentTab = HOME_TAB_KEY;
+/** Tabs visited before the current one; popped by the back button. */
+const tabBackStack = [];
+let backSwitching = false;
+
+function closeTopBackLayer(kind) {
+    if (kind === 'modal' || (!kind && document.body.classList.contains('record-modal-open'))) {
+        if (!document.body.classList.contains('record-modal-open')) return false;
+        closeRecordModal({ fromBack: true });
+        return true;
+    }
+    while (tabBackStack.length) {
+        const prev = tabBackStack.pop();
+        if (prev && prev !== currentTab) {
+            backSwitching = true;
+            try {
+                switchTab(prev);
+            } finally {
+                backSwitching = false;
+            }
+            return true;
+        }
+    }
+    return false;
+}
 let appTabs = [];
 let currentOpenApp = null;
 /** Last Lightning app to reopen after a refresh while org apps are still loading. */
@@ -1642,6 +1667,11 @@ function warmupPrimaryTabs() {
 function switchTab(tab) {
     if (!tab) return;
     const previousTab = currentTab;
+    if (!backSwitching && previousTab && previousTab !== tab) {
+        tabBackStack.push(previousTab);
+        if (tabBackStack.length > 20) tabBackStack.shift();
+        pushBackLayer('tab');
+    }
     currentTab = tab;
     if (currentOpenApp) persistOpenWorkspace();
 
@@ -1811,6 +1841,11 @@ function showScreen(name) {
     setVisible(shell, name === 'app', '');
     syncAgentforceFab(name === 'app');
     if (name === 'app') {
+        initBackNav({
+            closeTopLayer: closeTopBackLayer,
+            onExitHint: () =>
+                showToast({ title: '', message: 'Press back again to exit', variant: 'info', duration: 2000 })
+        });
         mountAgentforceChat({
             openPlanner: () => switchTab('Field_Rep_Planner')
         });
@@ -2595,6 +2630,7 @@ function openRecordModal(recordId, objectApiName) {
         modal.removeAttribute('hidden');
     }
     document.body.classList.add('record-modal-open');
+    pushBackLayer('modal');
 }
 
 function closeRecordModal() {
